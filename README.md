@@ -16,7 +16,7 @@
 | `windows-x64` | Windows | 已发布 |
 | `darwin-arm64` | macOS Apple Silicon | 二进制需签名；Go 的 ad-hoc 签名默认可用，正式分发建议 Developer ID 签名 + 公证 |
 | `darwin-x64` | macOS Intel | Intel 接受未签名 x86_64 |
-| `linux-x64` / `linux-arm64` | Linux | 可选，静态链接 ELF |
+| `linux-x64` / `linux-arm64` | Linux x86_64 / ARM64 | GitHub Actions 按架构打包 |
 
 > 从插件中心安装时，宿主按本机 target 自动选择对应的 `.dbxp`；多平台发布由 `scripts/release.sh` 聚合到 `store-submission/release-candidates.json`。
 
@@ -59,7 +59,8 @@
 
 ## 安装
 
-- **插件商店**：提交 `t8y2/dbx-store` 审核中，通过后可在 DBX 插件商店安装
+- **插件商店**可以安装上游发布的对象存储插件。官方目录的 v1.6.0 提供 Windows x64 和 macOS Apple Silicon 包。[商店目录](https://github.com/t8y2/dbx-store/blob/main/plugins/com.object.browser.json)
+- **Linux** 请按下方的 [Linux 原生 MCP](#linux-原生-mcp) 下载本 fork 的构建产物，或在目标架构上本地打包。
 - **手动安装**：从 [Releases](https://github.com/huangqiang008/dbx-object-storage/releases) 下载对应平台的包：`com.object.browser-x.y.z-windows-x64.dbxp`（Windows）、`com.object.browser-x.y.z-darwin-arm64.dbxp`（macOS Apple Silicon）、`com.object.browser-x.y.z-darwin-x64.dbxp`（macOS Intel）。插件中心会自动按本机架构选择。
 
 ## 插件快捷入口（显示 / 隐藏）
@@ -99,9 +100,22 @@
 - 会话按宿主注入的 `connectionId` 隔离。从命令行侧调用时，宿主会在每次调用的 `arguments` 里注入绑定连接 ID 和解析后的 `lifecycle`（含临时密钥），插件据此建会话，不复用也不泄露其他连接的凭据。
 - 门槛：需要 DBX >= 0.6.57 才能解析 `mcp` 贡献；老版本宿主会把整份 manifest 判为不兼容。
 
-### 外部 AI 客户端配置
+### Linux 原生 MCP
 
-外部通路走 DBX 官方的 `@dbx-app/mcp-server`（Rust 二进制，独立分发，装 DBX 不会自动装它）。它读取 DBX 桌面端的连接与授权状态，所以使用前要满足三个前提：**DBX 桌面端正在运行**、**目标 OSS 连接已建立**、**已在设置里授权本插件的工具**。
+1. 在 [Fork 的 Actions](https://github.com/li7hai26/dbx-object-storage/actions/workflows/release-packages.yml) 运行 **Package and publish**，将 `release_tag` 留空。从构建产物下载与你的架构匹配的 `dbxp-linux-x64`（`uname -m` 显示 `x86_64`）或 `dbxp-linux-arm64`（`aarch64`）。也可以在目标 Linux 上运行 `CGO_ENABLED=0 npx @dbx-app/plugin-cli package .` 本地打包。
+2. 在 DBX 0.6.57 或更新版本的插件中心开启「允许安装未签名开发包」，安装产物中的 `.dbxp`。在 DBX 里添加并测试对象存储连接。
+3. 在 **设置 → MCP → 权限管理** 的访问控制中放行该连接，在能力中启用「对象存储工具」并应用设置。只浏览对象时，访问上限选只读。
+4. 按 [DBX MCP 原生安装文档](https://dbxio.com/cn/docs/mcp) 安装 Linux 版 `dbx-mcp`。用运行 DBX 的同一用户执行以下命令，将服务注册到 Codex。
+
+   ```bash
+   codex mcp add dbx -- "$HOME/.dbx/bin/dbx-mcp"
+   ```
+
+重启客户端后，用 `/mcp` 检查连接。直接列出模式下，对象列举工具名为 `dbx_browser__oss_list`。按需发现模式下，通过 `dbx_plugin_tools` 查询插件 ID `com.object.browser` 的工具。如果使用自定义 DBX 数据目录，把包含 `dbx.db` 的目录设置为客户端环境变量 `DBX_DATA_DIR`。
+
+### 其他外部 AI 客户端配置
+
+外部通路走 DBX 官方的 `@dbx-app/mcp-server`（Rust 二进制，独立分发，装 DBX 不会自动装它）。它读取 DBX 桌面端的连接与授权状态，所以使用前要满足三个前提：**已安装本插件**、**已在 DBX 保存目标对象存储连接**、**已在 MCP 设置中授权该连接和插件工具**。
 
 Claude Code / Cursor / Windsurf（项目根 `.mcp.json`）：
 
@@ -138,9 +152,9 @@ openCode（`opencode.json`，新版为 `mcp.servers`；旧版直接放在 `mcp` 
 两个常见的坑：
 
 - **Windows 便携版**必须给 MCP server 指数据目录，指向 `DBX.exe` 旁边那个含 `dbx.db` 的 `data` 目录，否则读不到连接和授权状态。在对应配置的 `env`（Codex 用 `[mcp_servers.dbx.env]`）里加 `DBX_DATA_DIR=<绝对路径>`。
-- 工具名带前缀：宿主会把 `oss_list` 暴露成类似 `browser__oss_list` 的名字，AI 里按实际发现到的名字调用即可。
+- 工具名带前缀：宿主会把 `oss_list` 暴露为 `dbx_browser__oss_list`，AI 里按实际发现到的名字调用即可。
 
-装好后在客户端里用 `/mcp`（Codex）或 `opencode mcp list` 确认 server 已连接；列表里应能看到 `oss_*` 工具。DBX Web / Docker 部署改用 `DBX_WEB_URL`（+ 必要时 `DBX_WEB_PASSWORD`），见 DBX 主仓库 README 的 MCP 章节。
+装好后在客户端里用 `/mcp`（Codex）或 `opencode mcp list` 确认 server 已连接；直接列出模式下可看到已授权的对象存储工具。[DBX Web / Docker 后端目前不提供插件工具。](https://dbxio.com/cn/docs/mcp)
 
 ## 连接配置
 

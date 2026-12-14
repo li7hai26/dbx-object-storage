@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/store-submission/release-candidates.json"
 MANIFEST="$ROOT/manifest.json"
-REPO="huangqiang008/dbx-object-storage"
+REPO="${GITHUB_REPOSITORY:-$(cd "$ROOT" && gh repo view --json nameWithOwner --jq .nameWithOwner)}"
 
 # 版本号从 manifest.json 读取（供列出对应 Release 的资产生效）。
 VERSION="$(python3 - "$MANIFEST" <<'PY'

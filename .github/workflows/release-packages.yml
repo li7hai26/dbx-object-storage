@@ -2,7 +2,7 @@ name: Package and publish
 
 # 原生 sidecar（Go）必须逐平台本机打包：dbx-plugin package 会拒绝交叉编译
 # （"Native plugin target does not match build host"）。因此每个平台用一个 GitHub
-# runner 当「本机」——Windows / macOS Apple Silicon / macOS Intel 各跑一个 job，
+# runner 当「本机」——Windows、macOS Apple Silicon、Linux x64 / ARM64 各跑一个 job，
 # 产物汇总后由 publish job 聚合校验值并上传到 GitHub Release。
 #
 # 触发方式：
@@ -33,6 +33,10 @@ jobs:
             target: windows-x64
           - os: macos-15        # Apple Silicon arm64（macos-14 已由 GitHub 下线）
             target: darwin-arm64
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
           # Intel 版（darwin-x64）历史上用 macos-13 runner，实测排队 16h+ 拿不到机器，故禁用。
           # GitHub 现提供 macos-15-intel / macos-26-intel；如需启用 Intel 包，
           # 把下面两行加回 matrix（公共仓库容量仍可能紧张）：
@@ -51,6 +55,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: 在 Linux 验证对象存储 MCP
+        if: runner.os == 'Linux'
+        working-directory: backend
+        env:
+          CGO_ENABLED: "0"
+        run: go test -run '^TestMCP' ./...
 
       - name: 安装 dbx-plugin CLI
         run: npm install --global @dbx-app/plugin-cli
@@ -63,7 +75,13 @@ jobs:
       # Go 在 macOS 上链接后会自动做 ad-hoc 签名，arm64 可正常启动；
       # 正式分发建议另做 Developer ID 签名 + 公证（scripts/sign-macos.sh）。
       - name: 打包 ${{ matrix.target }}
-        run: dbx-plugin package . --target ${{ matrix.target }}
+        env:
+          DBX_PLUGIN_TARGET: ${{ matrix.target }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export CGO_ENABLED=0
+          fi
+          dbx-plugin package . --target "$DBX_PLUGIN_TARGET"
         shell: bash
 
       - name: 上传产物
